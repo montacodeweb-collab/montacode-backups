@@ -204,6 +204,16 @@ def mb(n):
 
 # ---------------------------------------------------------------- FTP → ZIP
 
+class ReusedTLS(ftplib.FTP_TLS):
+    """FTPS que reutiliza la sesión TLS en la conexión de datos (como FileZilla).
+    Muchos servidores (vsftpd con require_ssl_reuse) rechazan el listado y las descargas si no se hace."""
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p:
+            conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+        return conn, size
+
+
 class Ftp:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -217,7 +227,10 @@ class Ftp:
             except Exception:
                 pass
         if c.get('secure'):
-            ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=90)
+            ctx = ssl.create_default_context()
+            # Con TLS 1.3 la sesión llega después del saludo y vsftpd no la acepta para reutilizar: TLS 1.2 como máximo.
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            ftp = ReusedTLS(context=ctx, timeout=90)
             ftp.connect(c['host'], int(c['port']))
             ftp.login(c['user'], c['password'])
             ftp.prot_p()
